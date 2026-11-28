@@ -31,11 +31,12 @@ The last release that can reproduce fits from BurstFit 0.1.0 exactly (see "Exact
 ### Exact-legacy mode
 Reproduces fits made with burstfit 0.1.0, your 0.6.7, numpy 1.24 and scipy 1.10 bit-for-bit, on 50
 B0355+54 test pulses:
-- this release's options were checked on a machine without AVX-512;
-- the same pins, with equivalent patches applied at runtime, were checked on AVX-512 nodes (Xeon Gold 6138).
+- on a machine without AVX-512;
+- on AVX-512 nodes (Xeon Gold 6138, glibc 2.17).
 
 It needs:
-- Python 3.11–3.12 with `constraints/exact-legacy.txt` (numpy 1.26.4, scipy 1.14.1);
+- Python 3.11–3.12 with `constraints/exact-legacy.txt` (numpy 1.26.4, scipy 1.14.1). The file also caps
+  some dependencies so they install from manylinux2014 wheels on glibc 2.17;
 - `BurstData(..., spectral_kurtosis_legacy_mad=True)`, which needs a `your` with that option;
 - `BurstFit(..., legacy_spectra_window=True)`;
 - the same kind of machine as the original fits: AVX-512 or not, and the same glibc.

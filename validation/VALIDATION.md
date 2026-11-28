@@ -182,9 +182,17 @@ AVX2 machine and compared with the 3.8 env there:
 | 3.12 | 1.26.4 | 1.14.1 | source tree | **50/50** |
 | 3.12 | 1.26.4 | 1.14.1 | built 0.2.0 wheel and `your` wheel; tests 44/44 | **50/50** |
 | 3.12 | 1.26.4 | 1.14.1 | built 0.2.0 wheel, through `golden.sbatch` | **50/50** |
+| 3.12 | 1.26.4 | 1.14.1 | burstfit `5cf09cc` and your `5a45226` with `exact-legacy.txt`'s glibc 2.17 wheel bounds, through `golden.sbatch` | **50/50** |
 
-Not yet run: the 0.2.0 wheel in exact-legacy mode on the AVX-512 cluster. Section 5 covers that combination
-of versions, but with the shims rather than the options.
+On the AVX-512 cluster (Xeon Gold 6138), through `golden.sbatch`, compared with production
+(`production_avx512.jsonl`). burstfit `5cf09cc` and your `5a45226` were installed from git with
+`constraints/exact-legacy.txt` plus pins that keep every package on manylinux2014 wheels. Those pins are the
+upper bounds now in that file:
+
+| Python | numpy | scipy | Mode | Identical |
+|---|---|---|---|---|
+| 3.12 | 1.26.4 | 1.14.1 | 0.2.0, `MODE=exact` | **50/50** |
+| 3.8 | 1.24.4 | 1.10.1 | 0.1.0 production env, `MODE=legacy` (control, same node) | **50/50** |
 
 ### 7. Statistical differences (no bit-identity)
 

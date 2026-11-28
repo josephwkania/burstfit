@@ -1,8 +1,7 @@
 # Pins for EXACT reproduction of fits made with burstfit 0.1.0, your 0.6.7, numpy 1.24 and scipy 1.10.
 #   pip install -c constraints/exact-legacy.txt .
 #
-# Python 3.11-3.12 (numpy 1.26.4 has no wheels for 3.13+). All of these have manylinux2014 (glibc 2.17)
-# wheels, so they also install on systems with glibc 2.17.
+# Python 3.11-3.12 (numpy 1.26.4 has no wheels for 3.13+).
 #
 # Pins alone are not enough. You also need:
 #   1. your with the legacy spectral-kurtosis cutoff: BurstData(..., spectral_kurtosis_legacy_mad=True).
@@ -29,3 +28,17 @@
 
 numpy==1.26.4 ; python_version < "3.13"
 scipy==1.14.1 ; python_version < "3.13"
+
+# Upper bounds that keep every dependency on manylinux2014 (glibc 2.17) wheels, so this installs without
+# compilers on older clusters. Newer releases of these ship only manylinux_2_28 wheels for Python 3.11-3.12,
+# and pip falls back to building their sdists (llvmlite and contourpy fail to build). None of them is on
+# the fit path (numba is only used by your's GPU code), and the exact results were the same with and
+# without these bounds. Found with:
+#   uv pip compile --python-platform x86_64-manylinux_2_17 --only-binary :all: ...
+numba<0.68 ; python_version < "3.13"
+llvmlite<0.50 ; python_version < "3.13"
+contourpy<1.3.3 ; python_version < "3.13"
+h5py<3.15 ; python_version < "3.13"
+pandas<2.3.3 ; python_version < "3.13"
+pillow<12.3 ; python_version < "3.13"
+scikit-image<0.26 ; python_version < "3.13"
