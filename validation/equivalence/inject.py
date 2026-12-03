@@ -181,7 +181,7 @@ def channel_profiles(f, fch1, tsamp, t_arr, sig, tau, smear, oversample=8, block
     return j0, out
 
 
-def sigproc_header(s, source="INJECTION", tstart=60000.0):
+def sigproc_header(s, source="INJECTION", tstart=60000.0, nbits=8):
     def kw(k):
         return struct.pack("<i", len(k)) + k.encode()
 
@@ -189,7 +189,7 @@ def sigproc_header(s, source="INJECTION", tstart=60000.0):
     for k, v in (("source_name", source),):
         h += kw(k) + kw(v)
     for k, v in (("telescope_id", 0), ("machine_id", 0), ("data_type", 1), ("nchans", s["nchans"]),
-                 ("nbits", 8), ("nifs", 1), ("nbeams", 1), ("ibeam", 1)):
+                 ("nbits", nbits), ("nifs", 1), ("nbeams", 1), ("ibeam", 1)):
         h += kw(k) + struct.pack("<i", v)
     for k, v in (("fch1", s["fch1"]), ("foff", s["foff"]), ("tsamp", s["tsamp"]), ("tstart", tstart),
                  ("src_raj", 0.0), ("src_dej", 0.0), ("az_start", 0.0), ("za_start", 0.0)):
@@ -232,7 +232,13 @@ def synth_noise(s, nsamp, seed, block=2048):
     return data
 
 
-def make_one(rec, outdir):
+def make_one(rec, outdir, model_dir=None, model_chans=128):
+    """Write one injected burst; return its batch.csv row and made.jsonl record.
+
+    With model_dir, also write the burst alone, exactly as added to the data (before the 8-bit dithering)
+    and without noise, as a 32-bit filterbank of every m-th channel (at most model_chans channels) covering
+    samples lo..hi of the injected file: for checking the injection with independent software. The injected
+    file does not change."""
     s = SETUPS[rec["setup"]]
     f = chan_freqs(s)
     fch1, tsamp, nch, dm = s["fch1"], s["tsamp"], s["nchans"], rec["dm"]
@@ -304,6 +310,15 @@ def make_one(rec, outdir):
             acc[j0[i] - lo: j0[i] - lo + L, i] += prof[i]
     acc *= amp
     data[lo:hi] += np.floor(acc + rng.uniform(size=acc.shape)).astype(np.int16)
+    model = None
+    if model_dir:
+        stride = max(1, math.ceil(nch / model_chans))
+        sub_s = dict(s, fch1=float(f[0]), foff=s["foff"] * stride, nchans=len(f[::stride]))
+        model_name = f"model_{rec['setup']}_{rec['i']:05d}.fil"
+        with open(os.path.join(model_dir, model_name), "wb") as fh:
+            fh.write(sigproc_header(sub_s, nbits=32))
+            fh.write(acc[:, ::stride].astype(np.float32).tobytes())
+        model = dict(fil=model_name, first_sample=lo, chan_stride=stride)
     data[:, ~good] = noise[:, ~good]  # leave dead channels as they were
     np.clip(data, 0, 255, out=data)
 
@@ -328,6 +343,8 @@ def make_one(rec, outdir):
                fdecim=s["k"])
     made = dict(i=rec["i"], fil=name, t_ref=t_ref, amp=amp, width_box=best_w, snr_measured=snr_measured,
                 noise_sd_median=float(np.median(sd)))
+    if model:
+        made["model"] = model
     return row, made
 
 
