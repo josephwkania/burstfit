@@ -16,7 +16,14 @@ Bursts:
     40% unscattered), smeared within each channel by intra-channel dispersion;
   - each component's spectrum a Gaussian in frequency (70%) or flat (30%);
   - total strength set by the detection S/N: the noise-free burst dedispersed at its DM, summed over the band,
-    and searched with boxcars of 1, 2, 4, ... 1024 samples, against the band-summed noise.
+    with a 2 s running mean removed, and searched with boxcars of 1, 2, 4, ... 1024 samples, against the noise
+    of the same series measured in the burst's own noise: for each boxcar, the robust sd of its running sums
+    over the dedispersed, baseline-subtracted noise (as Heimdall measures it since 7987077). Boxcars that fit
+    fewer than 32 times into the noise are not used. Channels are not assumed independent or white: in real
+    GREENBURST data, and in simulated noise with intermittent RFI and impulses, they are neither, and the noise
+    of a 32-sample boxcar is up to 5 times what independent white channels would give. made.jsonl records the
+    measured noise (sigma_box) and the S/N the burst would have under that white-noise assumption (snr_white),
+    which is how the first full run (before this change) labelled its bursts.
 The candidate passed to the fitter looks like a detection: the DM rounded to a search grid, the best boxcar
 width, the S/N, and a time within half a boxcar of the burst. The width column is Heimdall's: the log2 of the
 boxcar in samples, which the GREENBURST batch files carry and fit_one.py passes on unchanged as a width in
@@ -43,9 +50,13 @@ import zlib
 
 import numpy as np
 from scipy import special
+from scipy.ndimage import uniform_filter1d
 
 KDM = 4148.808  # dispersion constant, s MHz^2 cm^3 / pc
 SQRT2 = math.sqrt(2.0)
+WIDTHS = 2 ** np.arange(11)  # boxcars searched, in samples
+BASELINE_S = 2.0  # running mean removed from the dedispersed series: Heimdall's default -baseline_length
+MIN_BOXCARS = 32  # a boxcar's noise is measured only where the series is at least this many boxcars long
 
 # Common receiver setups: fch1 (MHz, the first channel's centre), foff (MHz), nchans, tsamp (s); the DM range to
 # draw from (sweeps kept to tens of seconds) and the channel decimation the fit uses (about 512 fitted channels).
@@ -232,6 +243,33 @@ def synth_noise(s, nsamp, seed, block=2048):
     return data
 
 
+def dedisperse(data, med, good, shift):
+    """Sum over the good channels of data - med, channel i read from sample k + shift[i] (shift >= 0)."""
+    n = data.shape[0] - int(shift[good].max())
+    ts = np.zeros(n)
+    for i in np.flatnonzero(good):
+        ts += data[shift[i]:shift[i] + n, i] - med[i]
+    return ts
+
+
+def detrend(ts, tsamp):
+    """Remove a running mean of BASELINE_S, as a search does."""
+    return ts - uniform_filter1d(ts, max(1, int(round(BASELINE_S / tsamp))), mode="nearest")
+
+
+def boxcar_noise(ts):
+    """Robust sd (1.4826 MAD) of the w-sample running sums of a noise series, for each of WIDTHS; nan for a
+    boxcar that fits fewer than MIN_BOXCARS times into the series."""
+    cs = np.concatenate([[0.0], np.cumsum(ts)])
+    out = np.full(len(WIDTHS), np.nan)
+    for k, w in enumerate(WIDTHS):
+        if w * MIN_BOXCARS <= len(ts):
+            b = cs[w:] - cs[:-w]
+            v = 1.4826 * np.median(np.abs(b - np.median(b)))
+            out[k] = v if v > 0 else np.nan
+    return out
+
+
 def make_one(rec, outdir, model_dir=None, model_chans=128):
     """Write one injected burst; return its batch.csv row and made.jsonl record.
 
@@ -278,8 +316,12 @@ def make_one(rec, outdir, model_dir=None, model_chans=128):
                                     smear)
         sig_parts.append((j0, prof * (c["rel_fluence"] * spec)[:, None]))
 
-    # detection S/N of the noise-free burst at unit amplitude
+    # the noise of each boxcar, measured in this noise, dedispersed at the burst's DM
     shift = np.rint(delay / tsamp).astype(np.int64)
+    m0 = int(shift[good].min())  # ascending channel order gives negative delays relative to fch1
+    sigma_box = boxcar_noise(detrend(dedisperse(noise, med, good, shift - m0), tsamp))
+
+    # detection S/N of the noise-free burst at unit amplitude
     ts = np.zeros(nsamp + 64)
     for j0, prof in sig_parts:
         L = prof.shape[1]
@@ -287,13 +329,16 @@ def make_one(rec, outdir, model_dir=None, model_chans=128):
             a = j0[i] - shift[i]
             if 0 <= a and a + L <= len(ts):
                 ts[a:a + L] += prof[i]
-    noise_sum = math.sqrt(float((sd[good] ** 2).sum()))
-    best, best_w = 0.0, 1
-    cs = np.concatenate([[0.0], np.cumsum(ts)])
-    for w in (2 ** np.arange(11)):
-        v = (cs[w:] - cs[:-w]).max() / (noise_sum * math.sqrt(w))
-        if v > best:
-            best, best_w = v, int(w)
+    cs = np.concatenate([[0.0], np.cumsum(detrend(ts, tsamp))])
+    noise_sum = math.sqrt(float((sd[good] ** 2).sum()))  # independent white channels: the old definition
+    best, best_w, best_white = 0.0, 0, 0.0
+    for k, w in enumerate(WIDTHS):
+        peak = (cs[w:] - cs[:-w]).max()
+        best_white = max(best_white, peak / (noise_sum * math.sqrt(w)))
+        if np.isfinite(sigma_box[k]) and peak / sigma_box[k] > best:
+            best, best_w = peak / sigma_box[k], int(w)
+    if not best_w:
+        raise SystemExit(f"burst {rec['i']}: no boxcar noise could be measured")
     amp = rec["snr"] / best
 
     # add the burst, with dithered rounding so weak signals are not lost to the 8-bit quantisation
@@ -323,15 +368,12 @@ def make_one(rec, outdir, model_dir=None, model_chans=128):
     np.clip(data, 0, 255, out=data)
 
     # the S/N the burst reached in this noise: same boxcar, dedispersed at the true DM, at the burst's position
-    j_ref = int(t_ref / tsamp)
-    a0, a1 = j_ref - 2 * best_w - 64, j_ref + 2 * best_w + 64 + int(30e-3 / tsamp)
-    seg = np.zeros(a1 - a0)
-    for i in np.flatnonzero(good):
-        lo_i, hi_i = a0 + shift[i], a1 + shift[i]
-        if lo_i >= 0 and hi_i <= nsamp:
-            seg += data[lo_i:hi_i, i] - med[i]
-    cs2 = np.concatenate([[0.0], np.cumsum(seg)])
-    snr_measured = float((cs2[best_w:] - cs2[:-best_w]).max() / (noise_sum * math.sqrt(best_w)))
+    series = detrend(dedisperse(data, med, good, shift - m0), tsamp)
+    k_ref = int(t_ref / tsamp) + m0  # the burst's first sample at fch1, in the dedispersed series
+    a0 = max(0, k_ref - 2 * best_w - 64)
+    a1 = min(len(series), k_ref + 2 * best_w + 64 + int(30e-3 / tsamp))
+    cs2 = np.concatenate([[0.0], np.cumsum(series[a0:a1])])
+    snr_measured = float((cs2[best_w:] - cs2[:-best_w]).max() / sigma_box[int(math.log2(best_w))])
 
     name = f"inj_{rec['setup']}_{rec['i']:05d}.fil"
     path = os.path.join(outdir, name)
@@ -342,7 +384,8 @@ def make_one(rec, outdir, model_dir=None, model_chans=128):
     row = dict(fil=path, t=f"{tcand:.6f}", dm=f"{rec['dm_in']:.3f}", width=int(round(math.log2(best_w))), snr=f"{rec['snr']:.2f}", on=1,
                fdecim=s["k"])
     made = dict(i=rec["i"], fil=name, t_ref=t_ref, amp=amp, width_box=best_w, snr_measured=snr_measured,
-                noise_sd_median=float(np.median(sd)))
+                snr_white=float(amp * best_white), noise_sd_median=float(np.median(sd)),
+                sigma_box=[float(v) if np.isfinite(v) else None for v in sigma_box])
     if model:
         made["model"] = model
     return row, made

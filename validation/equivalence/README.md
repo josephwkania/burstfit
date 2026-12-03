@@ -43,7 +43,15 @@ scattering does not fit the 100 ms fit window.
 
 Each burst has 1–3 components at one DM, each a Gaussian convolved with a ν⁻⁴ scattering tail, smeared within
 each channel by dispersion, with a Gaussian or flat spectrum. Its strength is set by its detection S/N (8–80,
-log-uniform). The candidate passed to the fitter looks like a search detection: the DM on a search grid, a
+log-uniform), against the noise of each boxcar measured in the noise the burst goes into, dedispersed at its DM
+with a 2 s running mean removed (see `inject.py`). The first full run instead predicted that noise from each
+channel's MAD, assuming independent white channels. In simulated noise the real noise was 0.87 times that
+prediction at one sample, a median 1.0–1.8 times at 32 samples and 2.6–3.7 times at 512; in real GREENBURST data,
+1.4 times at one sample and 5 times at 32. So narrow bursts were 15% brighter than labelled in simulated noise,
+and wide ones up to several times fainter. `snr_white` in made.jsonl gives the old label. On held-out noise the
+new measurement is right to within a few percent at one sample; at 32 samples and more, single bursts scatter by
+up to a factor of 2 either way (the noise of a short file at wide boxcars is itself uncertain), with set medians
+0.7–1.25. The candidate passed to the fitter looks like a search detection: the DM on a search grid, a
 time within half a boxcar, and the width as Heimdall's log2 boxcar index. The GREENBURST batch files carry
 that index and `fit_one.py` passes it on unchanged as a width in samples; this round keeps that behaviour, so old
 and new get the same inputs (see below).
