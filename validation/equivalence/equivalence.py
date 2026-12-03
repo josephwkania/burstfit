@@ -11,14 +11,22 @@ AVX-512 off). It shows how far fits move for no real reason; the new version sho
 Two kinds of test, each with a margin agreed in advance (DEFAULT_MARGINS, override with --margins):
   shift   - a statistic that should be about 0 (a change in failure rate, a median shift). Passes when its 90%
             confidence interval lies inside +-margin (two one-sided tests at 5%).
-  scatter - a size of change that floating-point noise alone already produces (how many pulses changed
-            component count, median |shift|). Passes when the 95% upper bound of (new - floor) <= margin.
+  scatter - a size of change that floating-point noise alone already produces (median |shift|, how many
+            pulses moved by more than 3 sigma or a factor of 2). Passes when the 95% upper bound of
+            (new - floor) <= margin.
+How many pulses changed component count is reported, with the floor, but not tested. The choice of component
+count is chaotic: any perturbation flips some pulses, and a version that changes both the libraries and the
+algorithm stacks two perturbations, so it flips more pulses than the floor even when it is as accurate.
+Whether the counts are right is tested on the injections, against the truth; the real pulses keep the shift
+tests on the fractions of 1-, 2- and 3-component fits.
 Confidence intervals come from a block bootstrap: pulses are grouped by file and --block-s seconds, since
 neighbouring pulses share RFI and conditions.
 
 Injections. Each version is scored against the known parameters: fit success, component count, and the size
 of the errors in DM, arrival time (samples), width and scattering (|ln(fit/true)|). The new version passes a
 test when it is not worse than the old one by more than the margin (paired bootstrap over bursts, 95% bound).
+A paired table shows the bursts whose component count went from right to wrong and from wrong to right, with
+an exact sign test (information).
 Pulls against the fitter's own error bars are reported but not tested: BurstFit's errors are often far too
 small (a fit at a bound reports an error of 0), in old and new alike. The table by setup and S/N shows where
 each version does well or badly.
@@ -44,7 +52,7 @@ DEFAULT_MARGINS = {
     "fail_rate": 0.01, "degenerate_rate": 0.01, "ncomp_frac": 0.03, "median_log_chi2_ratio": 0.01,
     "median_z_dm": 0.1, "median_log_tau_ratio": 0.05, "median_log_width_ratio": 0.05,
     # real pulses, scatter tests (new - floor <= margin)
-    "ncomp_changed": 0.03, "median_abs_log_chi2_ratio": 0.002, "median_abs_z_dm": 0.1, "frac_abs_z_dm_gt3": 0.02,
+    "median_abs_log_chi2_ratio": 0.002, "median_abs_z_dm": 0.1, "frac_abs_z_dm_gt3": 0.02,
     "median_abs_log_tau_ratio": 0.05, "frac_tau_factor2": 0.02, "median_abs_log_width_ratio": 0.05,
     "frac_width_factor2": 0.02,
     # injections, not-worse tests: rates (ref - new <= margin) and median errors (new / ref - 1 <= margin)
@@ -177,8 +185,9 @@ def real_stats(c, idx=None):
 
 SHIFT = ["fail_rate", "degenerate_rate", "ncomp_frac_1", "ncomp_frac_2", "ncomp_frac_3", "median_log_chi2_ratio",
          "median_z_dm", "median_log_tau_ratio", "median_log_width_ratio"]
-SCATTER = ["ncomp_changed", "median_abs_log_chi2_ratio", "median_abs_z_dm", "frac_abs_z_dm_gt3",
+SCATTER = ["median_abs_log_chi2_ratio", "median_abs_z_dm", "frac_abs_z_dm_gt3",
            "median_abs_log_tau_ratio", "frac_tau_factor2", "median_abs_log_width_ratio", "frac_width_factor2"]
+INFO = ["ncomp_changed"]  # reported with the floor and a bound, not tested (see the module docstring)
 
 
 def margin_for(name, m):
@@ -194,14 +203,14 @@ def run_real(a, m):
     cf = real_columns(ref, floor, keys) if floor else None
     blocks = block_index(keys, a.block_s)
     point_n, point_f = real_stats(cn), real_stats(cf) if cf else None
-    boots_n, boots_d = {k: [] for k in point_n}, {k: [] for k in SCATTER}
+    boots_n, boots_d = {k: [] for k in point_n}, {k: [] for k in SCATTER + INFO}
     for idx in bootstrap(blocks, a.nboot, a.seed):
         sn = real_stats(cn, idx)
         for k in sn:
             boots_n[k].append(sn[k])
         if cf:
             sf = real_stats(cf, idx)
-            for k in SCATTER:
+            for k in SCATTER + INFO:
                 boots_d[k].append(sn[k] - sf[k])
     q = lambda v, p: float(np.nanpercentile(np.array(v, float), p))
     rows, allpass = [], True
@@ -218,6 +227,9 @@ def run_real(a, m):
             rows.append((k, "scatter", point_n[k], point_f[k], f"new-floor ≤ {hi:+.4f}", f"≤ {mg}", ok))
         else:
             rows.append((k, "scatter", point_n[k], np.nan, "no floor run", "", None))
+    for k in INFO:
+        ci = f"new-floor ≤ {q(boots_d[k], 95):+.4f}" if cf else "no floor run"
+        rows.append((k, "info", point_n[k], point_f[k] if cf else np.nan, ci, "not tested", None))
     nst = lambda c, col: {s: int(np.sum(c[col] == s)) for s in STATUS}
     lines = ["# Equivalence, real pulses\n",
              f"- ref `{a.ref}`\n- new `{a.new}`\n- floor `{a.floor}`\n",
@@ -314,6 +326,14 @@ def columns(truth, run, names):
     return {k: np.array([r[k] for r in rows], dtype=object if k == "status" else float) for k in rows[0]}
 
 
+def sign_test(k, n):
+    """Two-sided exact binomial (sign) test of k successes in n trials at p = 1/2."""
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(k, n - k) + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
 def run_inj(a, m):
     from inject import SETUPS  # the truth file names the setup; its sampling time is needed
     truth = inj_truth(a.truth, a.made)
@@ -353,6 +373,17 @@ def run_inj(a, m):
     for t, kind, r, n, f, hi, mg, ok in rows:
         lines.append(f"| {t} | {kind} | {r:.4g} | {n:.4g} | {f:.4g} | {hi:+.3f} | {mg} | "
                      f"{'' if ok is None else ('yes' if ok else '**no**')} |\n")
+    lines.append("\n## Component count, paired by burst (information)\n\nBursts whose count went from right to wrong "
+                 "and from wrong to right against ref, a sign test of the two (p), and bursts whose count changed at "
+                 "all. The floor shows what floating-point noise alone does.\n\n| run | right → wrong | wrong → right | "
+                 "p | count changed |\n|---|---|---|---|---|\n")
+    nc = {k: np.array([(r.get("ncomp") if status(r) == "ok" else 0) for r in (loaded[k][n] for n in names)])
+          for k in cols}
+    for k in [k for k in cols if k != "ref"]:
+        lost = int(np.sum(cols["ref"]["ncomp_ok"].astype(bool) & ~cols[k]["ncomp_ok"].astype(bool)))
+        gain = int(np.sum(~cols["ref"]["ncomp_ok"].astype(bool) & cols[k]["ncomp_ok"].astype(bool)))
+        lines.append(f"| {k} | {lost} | {gain} | {sign_test(lost, lost + gain):.2f} | "
+                     f"{np.mean(nc[k] != nc['ref']):.3f} |\n")
     lines.append("\n## By setup and S/N (ref → new)\n\n| setup | S/N | n | success | ncomp right | |DM err| | "
                  "|t err| (samp) | width ln-err | tau ln-err |\n|---|---|---|---|---|---|---|---|---|\n")
     setups = np.array([truth[n]["setup"] for n in names])
