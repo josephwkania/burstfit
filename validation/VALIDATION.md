@@ -255,10 +255,6 @@ disabled and glibc 2.17, and `legacy38_avx2.jsonl` on an AVX2 machine with glibc
 
 ## Next: statistical equivalence
 
-From 0.2.0 on, changes are judged by statistical equivalence, not bit-identity. The plan is to compare the
-distributions of the following against these references, on the full 2403-pulse B0355+54 set, with
-thresholds agreed in advance:
-- failure rate;
-- component counts;
-- reduced χ²;
-- DM and τ.
+From 0.2.0 on, changes are judged by statistical equivalence, not bit-identity. `equivalence/README.md`
+describes the test sets (all 2403 B0355+54 pulses, other real sources, and injected bursts across ten receiver
+setups), the tests and their proposed margins, and how to run them.

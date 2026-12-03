@@ -1,0 +1,10 @@
+# One configuration per line: name mode python [VAR=VALUE ...]
+# mode: legacy (burstfit 0.1.0's production wrapper), pipeline (burstfit >= 0.2.0), exact (0.2.0 exact-legacy)
+# The extra variables are set for that configuration only (no spaces inside a value; numpy also accepts commas).
+#
+# old:   the production stack (burstfit 0.1.0, your 0.6.7, Python 3.8, numpy 1.24.4, scipy 1.10.1)
+# floor: the same, with floating-point noise only: AVX-512 code paths off in NumPy and OpenBLAS
+# new:   the version under test
+old    legacy    /path/to/production-env/bin/python
+floor  legacy    /path/to/production-env/bin/python  NPY_DISABLE_CPU_FEATURES=AVX512F,AVX512CD,AVX512_SKX OPENBLAS_CORETYPE=Haswell
+new    pipeline  /path/to/new-env/bin/python
