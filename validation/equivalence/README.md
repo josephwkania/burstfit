@@ -14,9 +14,10 @@ tools and the test plan. `../VALIDATION.md` covers bit-exact reproduction (0.2.0
 | **Golden set** (50 B0355 pulses, `../golden.sbatch`) | quick check; bit-exactness of exact-legacy mode | production |
 
 The noise floor is the old version rerun with only floating-point noise changed (AVX-512 code paths off in
-NumPy and OpenBLAS). Multi-component fits are chaotic, so this alone changes the component count of about 16%
-of B0355 pulses and moves the DM by about 0.9σ. A new version is equivalent if it does not move the fits further
-than that.
+NumPy and OpenBLAS). Multi-component fits are chaotic, so this alone changes the component count of many B0355
+pulses and moves the DM by a median 1.5σ of the old fit's error. A new version is equivalent if it is as accurate
+as old on the injections, allowing for what the floor alone does, and does not shift the real fits as a whole
+(more failures, more or fewer components, a median shift).
 
 ### Injections
 
@@ -52,28 +53,42 @@ and new get the same inputs (see below).
 `equivalence.py` writes a Markdown report with PASS or FAIL. Margins are in `DEFAULT_MARGINS` (override with
 `--margins file.json`). **They are proposals until agreed.**
 
-Real pulses (new against old, paired by pulse; 95% intervals from a bootstrap over 30 s blocks of each file):
-- *shift* tests, passing when the 90% interval lies inside ±margin: failure rate (±1 point), degenerate fits
-  (±1 point), the fraction of 1-, 2- and 3-component fits (±3 points each), median χ²ᵣ ratio (±1%), median DM
-  shift (±0.1σ of the old fit's error), median scattering and width ratio (±5%);
-- *scatter* tests, passing when the 95% bound of (new − floor) is within the margin: median |χ²ᵣ ratio − 1|
-  (+0.2%), median |DM shift| (+0.1σ), DM shifts over 3σ (+2 points), median |ln τ ratio| and |ln width ratio|
-  (+0.05), changes by a factor of 2 or more (+2 points).
-- reported, not tested: how many pulses changed component count, with the floor's figure. The choice of
-  component count is chaotic, so any perturbation flips some pulses, and a version that changes both the
-  libraries and the algorithm stacks two perturbations: it flips more pulses than the floor (in the
-  development run, 8% against 5%) even where it is as accurate. Whether the counts are right is tested on the
-  injections, and the shift tests above still catch a move towards more or fewer components.
+The noise floor is part of every test. A perturbation of a chaotic fit sends some fits to worse optima and
+others to better ones, and in a sample of a few hundred that can look like a loss of accuracy. The first full
+run showed it: the floor, which is the old version itself, was 13% worse than old on the median scattering error
+over 5000 injections, and failed most per-set tests. So each test is also applied to the floor (the report's
+*calibration* line), and the injection tests ask how much worse new is than the floor, not than old.
 
-Injected bursts (new against old, each scored against the truth):
-- success rate may drop by at most 1 point, and the fraction with the right component count by at most 3 points;
-- the median errors in DM, arrival time (samples), width and scattering (|ln fit/true|, scattering only where
-  the data resolve it) may grow by at most 10%;
-- reported, not tested: a paired table of bursts whose component count went from right to wrong and from wrong
-  to right, with an exact sign test, for new and for the floor.
+Injected bursts (each run scored against the truth; the decision is on all sets together):
+- for each statistic, how much worse than old a run is: the drop in success rate and in the fraction with the
+  right component count, and new/old − 1 for the median errors in DM, arrival time (samples), width and
+  scattering (|ln fit/true|, scattering only where the data resolve it);
+- new passes when the 95% bound (paired bootstrap over bursts) of new's excess minus the floor's is within the
+  margin: 1 point for success, 3 points for the component count, 10% for the errors. Without a floor run, new's
+  excess alone is tested.
+- reported, not tested:
+  - the same by set. A set has a few hundred bursts, too few for a test at these margins; a set whose bound
+    exceeds the margin is marked for a closer look.
+  - paired by burst, overall and by set: for each error, how many bursts got worse and how many better than old,
+    with an exact sign test, for new, the floor, and new against the floor. This has far more power than
+    comparing medians, and shows whether a difference in one set is real. The same for component counts.
+  - bias, and the fitter's own error bars (pulls). The error bars are often far too small (a fit that ends at a
+    bound reports an error of 0) in old and new alike: 5–8 times too small in the first full run.
 
-The fitter's own error bars are reported but not tested: they are often far too small (a fit that ends at a
-bound reports an error of 0) in old and new alike.
+Real pulses (new against old, paired by pulse; intervals from a bootstrap over 30 s blocks of each file):
+- *shift* tests, the decision, passing when the 90% interval lies inside ±margin: failure rate (±1 point),
+  degenerate fits (±1 point), the fraction of 1-, 2- and 3-component fits (±3 points each), median χ²ᵣ ratio
+  (±1%), median DM shift (±0.1σ of the old fit's error), median scattering and width ratio (±5%). The floor gets
+  the same tests, as a calibration.
+- reported, not tested: how far fits move, for new and the floor, and new/floor with a 95% interval: median
+  |χ²ᵣ ratio − 1|, median |DM shift| (in units of the old fit's error, itself several times too small), DM shifts
+  over 3σ, median |ln τ ratio| and |ln width ratio|, changes by a factor of 2 or more, and changes of component
+  count. These measure how much a version perturbs chaotic fits, not how accurate it is: a version that changes
+  both the libraries and the algorithm stacks two perturbations and moves fits further than the floor (in the
+  first full run, 1.5–2 times as far) even where it is as accurate. Accuracy is tested on the injections.
+
+Margins revised after seeing results are post hoc. The run that decides should use injections planned with new
+seeds after the margins are fixed.
 
 ## Running
 
@@ -91,10 +106,13 @@ bound reports an error of 0) in old and new alike.
    python equivalence.py inj --truth truth.jsonl --made made.jsonl --ref out_inj/old --new out_inj/new \
      --floor out_inj/floor --out report_inj.md
    ```
+   Sets run separately go into one report by giving several paths to each option:
+   `--truth t1.jsonl t2.jsonl --made m1.jsonl m2.jsonl --ref out_a/old out_b/old --new ... --floor ...`.
+   The report breaks the results down by set (setup, and real or simulated noise) itself.
 3. Real pulses: a `run_batch.py` CSV (`fil,t,dm,width,snr,on`); each task copies the files it needs to
-   node-local storage.
+   node-local storage. `--array` covers ceil(rows / PER_TASK) tasks: 0-24 for the 2403 B0355 pulses.
    ```bash
-   sbatch [site options] --array=0 --export=ALL,CONFIGS=$PWD/configs.txt,OUT=$PWD/out_b0355,BATCH=batch.csv,PER_TASK=2403 equivalence.sbatch
+   sbatch [site options] --array=0-24 --export=ALL,CONFIGS=$PWD/configs.txt,OUT=$PWD/out_b0355,BATCH=batch.csv,PER_TASK=100 equivalence.sbatch
    python equivalence.py real --ref out_b0355/old --new out_b0355/new --floor out_b0355/floor --out report_b0355.md
    ```
 
@@ -102,9 +120,10 @@ Rows are matched by file name and candidate time, so runs can be split across ta
 with only some configurations (a `CONFIGS` file listing just those).
 
 Resources. Injected files are large for long sweeps and many channels: a 15-burst task of chime_like (16384
-channels) writes about 10 GB, and each of its fits needs about 10 GB of memory. Point `TMP` at a RAM disk or
-large node-local storage (a RAM disk counts against the job's memory), and give chime_like tasks fewer CPUs
-(one worker per CPU) or more memory. A worker killed for lack of memory marks the rest of its task as failed
+channels) writes about 10 GB. Memory per fit varies by version as well as setup: in the first full run,
+chime_like needed 14–16 GB per fit with the old version (and the floor), and gbt_350 9–16 GB per fit with the new
+one (4 CPUs and 88 GB per task worked). Point `TMP` at a RAM disk or large node-local storage (a RAM disk counts
+against the job's memory), and give these setups fewer CPUs (one worker per CPU) or more memory. A worker killed for lack of memory marks the rest of its task as failed
 (`WorkerLost`) and the task exits with an error. Ask for a time limit near what a task needs, so the scheduler
 can fit it around other jobs.
 
