@@ -33,14 +33,14 @@ jobs:
             experimental: true
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         allow-prereleases: true
     - name: Set up uv
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@v10
     - name: Install HDF5 headers (to build h5py)
       if: matrix.python-version == '3.15'
       run: sudo apt-get update && sudo apt-get install -y libhdf5-dev pkg-config
@@ -68,7 +68,7 @@ jobs:
       run: python -m pytest --cov=burstfit --cov-report=xml
     - name: Upload coverage to Codecov
       if: matrix.python-version == '3.12' && matrix.deps == 'pinned'
-      uses: codecov/codecov-action@v5
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         files: ./coverage.xml
