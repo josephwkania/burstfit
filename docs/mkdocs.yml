@@ -19,6 +19,7 @@ nav:
   - Save Fit Results: BurstIO.ipynb
   - Fitting using MCMC: MCMC.ipynb
   - Fitting using custom function: BurstFit_custom_function.ipynb
+  - Validation: validation/VALIDATION.md
   - Reference API:
     - BurstFit: bustfit.md 
     - BurstData: burstfit.data.md
@@ -42,6 +43,6 @@ markdown_extensions:
   - codehilite
   - pymdownx.superfences
   - pymdownx.emoji:
-      emoji_index: !!python/name:materialx.emoji.twemoji
-      emoji_generator: !!python/name:materialx.emoji.to_svg
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - admonition
