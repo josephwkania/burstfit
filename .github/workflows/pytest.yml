@@ -40,7 +40,7 @@ jobs:
         python-version: ${{ matrix.python-version }}
         allow-prereleases: true
     - name: Set up uv
-      uses: astral-sh/setup-uv@v10
+      uses: astral-sh/setup-uv@v10.4.2  # setup-uv has no major-version tags after v7
     - name: Install HDF5 headers (to build h5py)
       if: matrix.python-version == '3.15'
       run: sudo apt-get update && sudo apt-get install -y libhdf5-dev pkg-config
